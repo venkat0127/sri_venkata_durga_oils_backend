@@ -40,7 +40,7 @@ router.get('/', auth, async (req, res) => {
       ];
     }
 
-    const items = await Item.find(query).sort({ createdAt: -1 });
+    const items = await Item.find(query).sort({ createdAt: 1 });
     res.json(items);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
