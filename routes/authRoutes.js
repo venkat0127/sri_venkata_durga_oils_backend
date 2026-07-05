@@ -1,15 +1,11 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const axios = require('axios');
 const multer = require('multer');
 const path = require('path');
 const User = require('../models/User');
-const Otp = require('../models/Otp');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET;
-const BREVO_API_KEY = process.env.BREVO_API_KEY;
 
 // Multer storage for profile pictures
 const storage = multer.diskStorage({
@@ -22,67 +18,32 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
-// Send OTP
-router.post('/send-otp', async (req, res) => {
+// Reset Password (No OTP)
+router.post('/reset-password', async (req, res) => {
   try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ message: 'Email is required' });
-
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists' });
-    }
-
-    // Generate 6 digit OTP
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-
-    // Save or update OTP in DB
-    await Otp.findOneAndDelete({ email });
-    const newOtp = new Otp({ email, otp: otpCode });
-    await newOtp.save();
-
-    // Send email using Brevo REST API
-    const response = await axios.post(
-      'https://api.brevo.com/v3/smtp/email',
-      {
-        sender: { email: 'padalavenkatareddy2006@gmail.com', name: 'Sri Venkata Durga Oils' },
-        to: [{ email: email }],
-        subject: 'Your Signup OTP',
-        htmlContent: `<p>Your OTP for signup is: <strong>${otpCode}</strong></p><p>It is valid for 5 minutes.</p>`,
-      },
-      {
-        headers: {
-          'api-key': BREVO_API_KEY,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    res.status(200).json({ message: 'OTP sent successfully' });
-  } catch (error) {
-    console.error('Send OTP Error:', error.response?.data || error.message);
-    res.status(500).json({ message: 'Failed to send OTP: ' + JSON.stringify(error.response?.data || error.message) });
-  }
-});
-
-// Verify OTP
-router.post('/verify-otp', async (req, res) => {
-  try {
-    const { email, otp } = req.body;
-    const otpRecord = await Otp.findOne({ email, otp });
+    const { email, newPassword } = req.body;
     
-    if (!otpRecord) {
-      return res.status(400).json({ message: 'Invalid or expired OTP' });
+    if (!email || !newPassword) {
+      return res.status(400).json({ message: 'Email and new password are required' });
     }
 
-    res.status(200).json({ message: 'OTP verified successfully' });
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Save password in plain text as requested
+    user.password = newPassword;
+    await user.save();
+
+    res.status(200).json({ message: 'Password reset successfully' });
   } catch (error) {
+    console.error('Reset Password Error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-// Signup
+// Signup (No OTP, Plain text password)
 router.post('/signup', async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
@@ -90,16 +51,15 @@ router.post('/signup', async (req, res) => {
     const existingUser = await User.findOne({ email });
     if (existingUser) return res.status(400).json({ message: 'User already exists' });
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    // Save password in plain text as requested
     const newUser = new User({
       name,
       email,
-      password: hashedPassword,
+      password: password,
       role: role || 'employee',
     });
 
     await newUser.save();
-    await Otp.findOneAndDelete({ email }); // cleanup
 
     res.status(201).json({ message: 'User registered successfully' });
   } catch (error) {
@@ -107,7 +67,7 @@ router.post('/signup', async (req, res) => {
   }
 });
 
-// Login
+// Login (Plain text password comparison)
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -115,8 +75,10 @@ router.post('/login', async (req, res) => {
     const user = await User.findOne({ email });
     if (!user) return res.status(400).json({ message: 'Invalid credentials' });
 
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(400).json({ message: 'Invalid credentials' });
+    // Compare plain text password
+    if (password !== user.password) {
+      return res.status(400).json({ message: 'Invalid credentials' });
+    }
 
     const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
 
